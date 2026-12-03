@@ -6,7 +6,7 @@ import { fmt, fmtShort, ym, monthLabel, sum, curMonth, todayISO, escapeHtml } fr
 import { donut, lineTrend, lineTrendPct, categoryBars, groupedBars } from "../components/charts.js";
 import { openModal } from "../components/modals.js";
 import { seguimientosCard, wireSeguimientos } from "./seguimientos.js";
-import { avanzadoExtraHtml, wireAvanzadoExtra } from "./ia-avanzado.js";
+import { avanzadoExtraHtml, wireAvanzadoExtra, proyeccionMes } from "./ia-avanzado.js";
 
 // desplaza una clave "YYYY-MM" en delta meses
 function ymAdd(key, delta) {
@@ -108,14 +108,19 @@ export function renderDashboard(root) {
   const fdates = filtered.map((t) => t.date).filter(Boolean).sort();
   const daysSpan = fdates.length ? Math.max(1, Math.round((new Date(fdates[fdates.length - 1]) - new Date(fdates[0])) / 86400000) + 1) : 1;
   const avgDaily = total / daysSpan;
-  const hormiga = sum(filtered.filter((t) => (+t.amount || 0) < 20000), (t) => t.amount);
+  // gasto hormiga: compras pequeñas y prescindibles (mismo criterio que Avanzado: sin gastos
+  // necesarios o fijos, sin comidas principales y sin lo que marcaste "no es hormiga")
+  const hormExcl = new Set((s.profile && s.profile.hormigaExcl) || []);
+  const esHormigaTx = (t) => (+t.amount || 0) < 20000 && !HORM_EXCL_SUBS.has(t.sub || "") && !HORM_COMIDA.test(_key(t.desc)) && !hormExcl.has(_key(t.desc));
+  const hormList = filtered.filter(esHormigaTx);
+  const hormiga = sum(hormList, (t) => t.amount);
 
-  // proyección fin de mes (mes calendario actual, ritmo de gasto)
-  const cmKey = curMonth();
-  const spentCM = sum(s.txs.filter((t) => ym(t.date) === cmKey), (t) => t.amount);
-  const domDay = +todayISO().slice(8, 10);
-  const daysInMonth = new Date(+cmKey.slice(0, 4), +cmKey.slice(5, 7), 0).getDate();
-  const projection = domDay ? (spentCM / domDay) * daysInMonth : 0;
+  // proyección del mes en curso: usa el ritmo de tus meses anteriores a esta misma altura del mes
+  // (los pagos fijos de inicio de mes no la inflan). Solo tiene sentido para el mes actual.
+  const cmKey = curMonth(), verMesActual = period === "all" || period === cmKey;
+  const proy = proyeccionMes(s);
+  // ahorro en cuentas: hoy, o el cierre del mes elegido si guardaste la foto del patrimonio
+  const snapMes = period !== "all" && period !== cmKey ? (s.snapshots || []).find((x) => x.ym === period) : null;
   // mayor gasto del periodo
   const maxTx = filtered.reduce((m, t) => ((+t.amount || 0) > (m ? +m.amount : 0) ? t : m), null);
 
@@ -141,15 +146,15 @@ export function renderDashboard(root) {
     ${kpi("Ingresos", fmt(totalInc))}
     ${kpi("Gastos", fmt(total))}
     ${kpi("Tasa de ahorro", (totalInc ? tasa.toFixed(0) : "—") + "%")}
-    ${kpi("Ahorro (cuentas)", fmt(disponible))}
-    ${kpi("Proyección fin de mes", fmt(projection), true)}
+    ${snapMes ? kpi(`Ahorro en cuentas (cierre ${monthLabel(period)})`, fmt(snapMes.disponible || 0)) : kpi("Ahorro en cuentas (hoy)", fmt(disponible))}
+    ${verMesActual ? kpi(`Proyección gasto ${monthLabel(cmKey)}`, fmt(proy.proy), true) : kpi(`Balance de ${monthLabel(period)}`, (ahorro < 0 ? "−" : "") + fmt(Math.abs(ahorro)), true)}
     <div class="kpi" id="kpi-hormiga" style="cursor:pointer" title="Ver el detalle de estos gastos">
       <div class="k-label">Gasto hormiga 🔎</div><div class="k-val">${fmt(hormiga)}</div></div>`;
   const kpisExtra = `
     ${kpi("Gasto diario prom.", fmt(avgDaily))}
-    ${kpi("Indispensable/mes", fmt(essAvg))}
+    ${kpi("Indispensable/mes (prom. 12m)", fmt(essAvg))}
     ${kpi("Mayor gasto", fmt(maxTx ? maxTx.amount : 0), true)}
-    ${kpi("Colchón (meses)", (disponible && avg ? runway.toFixed(1) : "—") + " meses", true)}
+    ${kpi("Colchón (meses de gasto)", (disponible && avg ? runway.toFixed(1) : "—") + " meses", true)}
     ${kpi("Gasto recomendado/mes", salAvg ? fmt(recSpend) : "—", true)}
     ${kpi("Movimientos", filtered.length)}
     ${kpi("Categoría top", byCat[0]?.name || "—", true)}`;
@@ -180,12 +185,12 @@ export function renderDashboard(root) {
   // clic en "Gasto hormiga" → listado de los movimientos que suman ese total
   const hbtn = root.querySelector("#kpi-hormiga");
   if (hbtn) hbtn.onclick = () => {
-    const list = filtered.filter((t) => (+t.amount || 0) < 20000).sort((a, b) => (+b.amount) - (+a.amount));
+    const list = hormList.slice().sort((a, b) => (+b.amount) - (+a.amount));
     const rows = list.map((t) => `<div class="row between" style="padding:6px 0;border-top:1px solid var(--line)">
       <span class="small muted">${escapeHtml(t.date || "")} · ${escapeHtml(t.desc || "")}</span>
       <span class="small bold">${fmt(t.amount)}</span></div>`).join("");
     openModal(`Gasto hormiga · ${list.length} movimientos`,
-      `<p class="small muted mb-2">Gastos menores a $20.000. Suman <b>${fmt(hormiga)}</b>.</p>
+      `<p class="small muted mb-2">Compras menores a $20.000 que no son gastos necesarios o fijos (transporte, parqueadero, mercado, salud, suscripciones…) ni comidas principales. Suman <b>${fmt(hormiga)}</b>. Lo que marques ✕ en Avanzado → Gasto hormiga sale de aquí.</p>
        <div style="max-height:55vh;overflow:auto">${rows || '<div class="muted small">Sin gastos hormiga en este periodo</div>'}</div>`);
   };
 
@@ -236,16 +241,29 @@ export function renderDashboard(root) {
   // ---- Comparativo de gasto (sigue el mes elegido en los chips; si es "Todo", usa el mes actual) ----
   const sumMonth = (k) => sum(s.txs.filter((t) => ym(t.date) === k), (t) => t.amount);
   const refMonth = period === "all" ? curMonth() : period;
-  const curM = sumMonth(refMonth), prevM = sumMonth(ymAdd(refMonth, -1)), yoyM = sumMonth(ymAdd(refMonth, -12));
+  // si el mes está en curso se compara contra el MISMO CORTE (hasta el mismo día) del mes anterior
+  // y del mismo mes del año pasado; comparar un mes de 3 días con meses completos no dice nada
+  const enCurso = refMonth === curMonth(), diaHoy = +todayISO().slice(8, 10);
+  const sumHasta = (k, dia) => sum(s.txs.filter((t) => ym(t.date) === k && +(t.date || "").slice(8, 10) <= dia), (t) => t.amount);
+  const curM = sumMonth(refMonth);
+  const prevM = enCurso ? sumHasta(ymAdd(refMonth, -1), diaHoy) : sumMonth(ymAdd(refMonth, -1));
+  const yoyM = enCurso ? sumHasta(ymAdd(refMonth, -12), diaHoy) : sumMonth(ymAdd(refMonth, -12));
   const Y = +refMonth.slice(0, 4);
   const mmdd = todayISO().slice(5); // MM-DD (hasta la misma fecha)
   const ytd = (year) => sum(s.txs.filter((t) => { const d = t.date || ""; return d.slice(0, 4) === String(year) && d.slice(5) <= mmdd; }), (t) => t.amount);
   const ytdCur = ytd(Y), ytdPrev = ytd(Y - 1);
   const cmpKpi = (label, val, badge) => `<div class="kpi"><div class="k-label">${label}</div><div class="k-val sm">${fmt(val)}</div><div class="mt-1">${badge}</div></div>`;
+  // variación de ESTE mes frente a una base (sin repetir el valor de la base)
+  const vsTxt = (cur, base, quien) => {
+    if (!base) return `<span class="tiny muted">sin datos para comparar</span>`;
+    const d = ((cur - base) / base) * 100, up = d >= 0;
+    return `<span class="tiny" style="color:${up ? "var(--red)" : "var(--green)"}">${quien} ${up ? "▲" : "▼"} ${Math.abs(d).toFixed(0)}%</span>`;
+  };
+  const corte = enCurso ? ` · al día ${diaHoy}` : "";
   const cmpEl = root.querySelector("#cmp");
   if (cmpEl) cmpEl.innerHTML =
-    cmpKpi(`Este mes (${monthLabel(refMonth)})`, curM, deltaBadge(curM, prevM)) +
-    cmpKpi(`Mismo mes ${Y - 1}`, yoyM, deltaBadge(curM, yoyM)) +
+    cmpKpi(`${monthLabel(refMonth)}${enCurso ? ` (en curso, día ${diaHoy})` : ""}`, curM, vsTxt(curM, prevM, `vs ${monthLabel(ymAdd(refMonth, -1))}${corte}:`)) +
+    cmpKpi(`${monthLabel(ymAdd(refMonth, -12))}${corte}`, yoyM, vsTxt(curM, yoyM, `${monthLabel(refMonth)}:`)) +
     cmpKpi(`Año ${Y} a la fecha`, ytdCur, deltaBadge(ytdCur, ytdPrev));
 
   // Gráfico año vs año (gasto mensual)

@@ -4,11 +4,11 @@ App de finanzas personales: clasificación COICOP, presupuesto editable por mes 
 
 ## Estado actual y cómo continuar (flujo de trabajo)
 
-**Versión actual: caché v131.** Si retomas el proyecto desde otro equipo o el celular, sigue este flujo para no pisar cambios (una vez se duplicó trabajo por editar en paralelo).
+**Versión actual: caché v132.** Si retomas el proyecto desde otro equipo o el celular, sigue este flujo para no pisar cambios (una vez se duplicó trabajo por editar en paralelo).
 
 **Arranque rápido en otra sesión (celular u otro PC):**
 1. Abre Claude Code (web `claude.ai/code` o la app) con tu cuenta y conecta el repo `jdch1206/FINANZAS-JDCH`.
-2. `git pull origin main` (trae lo último — vamos en v131). El desarrollo va directo sobre `main`.
+2. `git pull origin main` (trae lo último — vamos en v132). El desarrollo va directo sobre `main`.
 3. Trabaja. Para probar local: `python -m http.server 8000` en la raíz del repo (no hay Node/npm).
 4. En **cada cambio de código**: sube el caché del SW (`const CACHE = "finanzas-jdch-vNN"` en `sw.js`, NN+1) y anota el cambio en el changelog de abajo. Saltarse esto es la causa #1 de "mi cambio no se ve".
 5. `git commit` + `git push origin main` al terminar (los cambios quedan como commit lineal sobre `main`; ver el changelog para el historial de versiones).
@@ -112,7 +112,14 @@ flowchart TD
 
 ## Novedades (changelog)
 
-La app no usa versión numérica formal; la referencia técnica es la constante `CACHE` del service worker (`sw.js`), hoy **v131**. Cambios por fecha (más reciente primero):
+La app no usa versión numérica formal; la referencia técnica es la constante `CACHE` del service worker (`sw.js`), hoy **v132**. Cambios por fecha (más reciente primero):
+
+### 2026-12-03 · caché v132 — Indicadores del Tablero corregidos
+- 🐛 **Proyección fin de mes** salía inflada a inicio de mes (ej. $12,3 M el día 3): era una regla de tres lineal y el arriendo/pagos del día 1 la disparaban. Ahora usa el ritmo de tus meses anteriores a esta misma altura del mes (`proyeccionMes`, la misma de Avanzado) y se llama "Proyección gasto <mes actual>". Al elegir un mes pasado se reemplaza por **Balance de ese mes** (ingresos − gastos), porque la proyección solo aplica al mes en curso.
+- 🐛 **Ahorro (cuentas)** mostraba el saldo de hoy aunque eligieras otro mes. Ahora dice "Ahorro en cuentas (hoy)", y en un mes pasado con foto de patrimonio guardada muestra el **cierre de ese mes**.
+- 🐛 **Comparativo de gasto**: un mes en curso (3 días) se comparaba contra meses completos (−83%, −89%). Ahora se compara contra el **mismo corte** (hasta el mismo día) del mes anterior y del mismo mes del año pasado. La caja del año pasado ya no repite su propio valor en la comparación: muestra cómo va este mes frente a él.
+- **Gasto hormiga** del Tablero usa el mismo criterio que Avanzado: compras < $20.000 que no son gastos necesarios o fijos (transporte, parqueadero, mercado, salud, suscripciones…) ni comidas principales, y respeta lo que marcaste "no es hormiga". Antes sumaba cualquier gasto menor a $20.000.
+- Etiquetas más claras: "Indispensable/mes (prom. 12m)", "Colchón (meses de gasto)".
 
 ### 2026-11-02 · caché v131 — Lista de cuentas legible en el celular
 - 🐛 En la lista de **Tus cuentas** los 4 botones dejaban una columna angosta y el texto se partía palabra por palabra. Ahora cada cuenta usa dos líneas: arriba nombre y saldo; abajo los datos ("Ahorro · actualizada hoy · 14 movim." y el rendimiento) y los botones a la derecha.
