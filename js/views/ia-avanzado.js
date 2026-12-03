@@ -3,7 +3,7 @@
 //  ✨ análisis del mes y ❓ pregúntale a tus datos (con IA; las cifras las calcula la app)
 import { getState } from "../state.js";
 import { fmt, ym, monthLabel, sum, curMonth, todayISO, escapeHtml } from "../utils.js";
-import { aiReady, analizarMes, preguntar } from "../ai.js";
+import { aiReady, analizarMes, preguntar, precalentar } from "../ai.js";
 import { datosMes } from "./settings.js";
 
 const norm = (x) => String(x || "").trim().toLowerCase().normalize("NFD").replace(/[̀-ͯ]/g, "").replace(/\s+/g, " ");
@@ -175,6 +175,7 @@ function declaraciones(S) {
 
 export function wireAvanzadoExtra(root) {
   const go = root.querySelector("#iaan-go");
+  if (go || root.querySelector("#iaq-go")) precalentar();
   if (go) {
     const sel = root.querySelector("#iaan-mes"), out = root.querySelector("#iaan-out");
     const mostrarCache = () => {

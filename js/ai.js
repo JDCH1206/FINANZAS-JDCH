@@ -83,6 +83,27 @@ function tipoError(e) {
   if (st === 404 || /not found|not supported|is not found|unknown model|invalid model/.test(msg)) return "modelo";
   return "otro"; // 5xx, saturado, red… → probar el siguiente
 }
+// Velocidad: (1) se empieza por el último modelo que respondió bien en esa tarea, (2) un modelo
+// que se demora más del límite queda en pausa 30 min y se salta, (3) razonamiento BAJO en todo.
+const ULT_KEY = "fz_ai_ultimo", LENTO_MS = 30 * 60e3;
+const LIMITE = { texto: 30000, vision: 60000, analisis: 60000 };
+function leerUlt() { try { return JSON.parse(localStorage.getItem(ULT_KEY) || "{}"); } catch { return {}; } }
+function guardarUlt(tarea, model) { try { const u = leerUlt(); u[tarea] = model; localStorage.setItem(ULT_KEY, JSON.stringify(u)); } catch { /* nada */ } }
+function ordenar(tarea, cadena) {
+  const ult = leerUlt()[tarea];
+  return ult && cadena.includes(ult) ? [ult, ...cadena.filter((x) => x !== ult)] : cadena.slice();
+}
+const enPausa = (u) => u.lentoHasta && Date.now() < u.lentoHasta;
+const esTimeout = (e) => /tiempo de espera agotado/i.test(String((e && e.message) || e));
+// Conecta (módulos, App Check y su token) apenas se abre una pantalla con IA, para que la
+// primera consulta no pague ese tiempo. Silencioso: si falla, la consulta lo reintenta.
+export async function precalentar() {
+  try {
+    if (!aiReady() || requiereRecarga()) return;
+    await conectar();
+    if (acInst && acMod) await acMod.getToken(acInst, false).catch(() => {});
+  } catch { /* nada */ }
+}
 const conTiempo = (p, ms) => Promise.race([p, new Promise((_, rej) => setTimeout(() => rej(new Error("Tiempo de espera agotado")), ms))]);
 
 /**
@@ -92,30 +113,32 @@ const conTiempo = (p, ms) => Promise.race([p, new Promise((_, rej) => setTimeout
  * @param {(S)=>object} [esquema]  constructor de esquema con los helpers Schema del SDK
  * @returns {{data:any, model:string, intentos:Array}}
  */
-export async function generar(tarea, partes, esquema, { pensarPoco = false } = {}) {
+export async function generar(tarea, partes, esquema, { pensarPoco = true } = {}) {
   if (requiereRecarga()) throw new Error("Cambiaste la clave o el proveedor: recarga la página para aplicarlos.");
   const { ai: inst, aiMod: m } = await conectar();
-  const cadena = aiCfg().chains[tarea] || DEFAULT_CHAINS[tarea];
+  const cadena = ordenar(tarea, aiCfg().chains[tarea] || DEFAULT_CHAINS[tarea]);
   const uso = usoHoy(), intentos = [];
   let reintentoAC = false; // un rechazo de App Check puede ser una falla momentánea de red: se reintenta 1 vez
   for (let i = 0; i < cadena.length; i++) {
     const model = cadena[i];
     const u = uso[model] || {};
     if (u.agotado || u.noExiste) { intentos.push({ model, error: u.agotado ? "cupo agotado hoy" : "no disponible" }); continue; }
+    if (enPausa(u) && i < cadena.length - 1) { intentos.push({ model, error: "lento hace poco (en pausa)" }); continue; }
     try {
-      // leer documentos no necesita razonamiento largo: nivel BAJO = respuestas más rápidas.
+      // ninguna tarea de la app necesita razonamiento largo: nivel BAJO = respuestas mucho más rápidas.
       // Si el modelo no acepta esa opción, se reintenta el mismo modelo sin ella.
       const pedir = async (conPensar) => {
         const generationConfig = { ...(esquema ? { responseMimeType: "application/json", responseSchema: esquema(m.Schema) } : {}),
           ...(conPensar ? { thinkingConfig: { thinkingLevel: "LOW" } } : {}) };
         const gm = m.getGenerativeModel(inst, { model, generationConfig });
-        return conTiempo(gm.generateContent(partes), 90000);
+        return conTiempo(gm.generateContent(partes), LIMITE[tarea] || 60000);
       };
       let res;
       try { res = await pedir(pensarPoco); }
       catch (e1) { if (pensarPoco && /thinking/i.test(String(e1 && e1.message))) res = await pedir(false); else throw e1; }
       const txt = res.response.text();
-      marcar(model, (x) => ({ n: (x.n || 0) + 1 }));
+      marcar(model, (x) => ({ n: (x.n || 0) + 1, lentoHasta: 0 }));
+      guardarUlt(tarea, model);
       return { data: esquema ? JSON.parse(txt) : txt, model, intentos };
     } catch (e) {
       const t = tipoError(e);
@@ -128,7 +151,8 @@ export async function generar(tarea, partes, esquema, { pensarPoco = false } = {
       if (t === "api") throw new Error("Firebase AI Logic no está activado en el proyecto (consola de Firebase → AI Logic).");
       if (t === "cupo") marcar(model, () => ({ agotado: true }));
       if (t === "modelo") marcar(model, () => ({ noExiste: true }));
-      // cupo, modelo inexistente u otro error → siguiente modelo de la cadena
+      if (esTimeout(e)) marcar(model, () => ({ lentoHasta: Date.now() + LENTO_MS }));
+      // cupo, modelo inexistente, lento u otro error → siguiente modelo de la cadena
     }
   }
   const err = new Error("IA no disponible por ahora: todos los modelos de la cadena fallaron o agotaron su cupo de hoy.");
@@ -148,6 +172,7 @@ export function botonesFoto(id, titulo) {
     <div id="${id}-st" class="tiny muted mt-1">La IA propone; revisa todo antes de guardar. La foto no se guarda.</div></div>`;
 }
 export function enlazarFoto(b, id, alElegir) {
+  if (b.querySelector(`#${id}-cam`) || b.querySelector(`#${id}-file`)) precalentar();
   [b.querySelector(`#${id}-cam`), b.querySelector(`#${id}-file`)].forEach((inp) => {
     if (inp) inp.onchange = () => { const f = inp.files && inp.files[0]; inp.value = ""; if (f) alElegir(f, b.querySelector(`#${id}-st`)); };
   });
@@ -310,7 +335,7 @@ No inventes filas; no incluyas saldos, totales ni subtotales como movimientos.`;
 export async function preguntar(pregunta, herramientas, declaraciones, contexto) {
   if (requiereRecarga()) throw new Error("Cambiaste la clave o el proveedor: recarga la página para aplicarlos.");
   const { ai: inst, aiMod: m } = await conectar();
-  const cadena = aiCfg().chains.analisis || DEFAULT_CHAINS.analisis;
+  const cadena = ordenar("preguntar", aiCfg().chains.analisis || DEFAULT_CHAINS.analisis);
   const uso = usoHoy(), intentos = [];
   const sistema = `Eres el asistente de una app de finanzas personales (Colombia, COP). Responde en español, breve y con cifras.
 ALCANCE: SOLO respondes sobre los gastos, ingresos, categorías, presupuestos y cuentas del usuario en esta app, y consejos de finanzas personales basados en esos datos.
@@ -318,13 +343,18 @@ Si la pregunta no tiene que ver con sus finanzas (temas generales, opiniones, en
 contesta solo "Solo puedo responder preguntas sobre tus finanzas registradas en la app. Por ejemplo: ¿cuánto gasté en mercado este mes?".
 NUNCA calcules ni inventes cifras: usa SIEMPRE las funciones para obtener los datos y responde con sus resultados.
 Formato: texto plano, sin markdown (sin asteriscos ni #); para listas usa líneas que empiecen con "• ". ${contexto}`;
-  for (const model of cadena) {
+  const decl = typeof declaraciones === "function" ? declaraciones(m.Schema) : declaraciones;
+  for (const [i, model] of cadena.entries()) {
     const u = uso[model] || {};
     if (u.agotado || u.noExiste) continue;
+    if (enPausa(u) && i < cadena.length - 1) continue;
     try {
-      const gm = m.getGenerativeModel(inst, { model, systemInstruction: sistema, tools: [{ functionDeclarations: typeof declaraciones === "function" ? declaraciones(m.Schema) : declaraciones }] });
-      const chat = gm.startChat();
-      let res = await conTiempo(chat.sendMessage(pregunta), 90000);
+      // razonamiento BAJO: la app hace los cálculos, el modelo solo elige consultas y redacta
+      const abrir = (conPensar) => m.getGenerativeModel(inst, { model, systemInstruction: sistema, tools: [{ functionDeclarations: decl }],
+        ...(conPensar ? { generationConfig: { thinkingConfig: { thinkingLevel: "LOW" } } } : {}) }).startChat();
+      let chat = abrir(true), res;
+      try { res = await conTiempo(chat.sendMessage(pregunta), 45000); }
+      catch (e1) { if (/thinking/i.test(String(e1 && e1.message))) { chat = abrir(false); res = await conTiempo(chat.sendMessage(pregunta), 45000); } else throw e1; }
       const usadas = [];
       for (let paso = 0; paso < 5; paso++) {
         const calls = (res.response.functionCalls && res.response.functionCalls()) || [];
@@ -334,9 +364,10 @@ Formato: texto plano, sin markdown (sin asteriscos ni #); para listas usa línea
           usadas.push(c.name);
           return { functionResponse: { name: c.name, response: { resultado: out } } };
         });
-        res = await conTiempo(chat.sendMessage(respuestas), 90000);
+        res = await conTiempo(chat.sendMessage(respuestas), 45000);
       }
-      marcar(model, (x) => ({ n: (x.n || 0) + 1 }));
+      marcar(model, (x) => ({ n: (x.n || 0) + 1, lentoHasta: 0 }));
+      guardarUlt("preguntar", model);
       return { texto: res.response.text(), model, funciones: usadas, intentos };
     } catch (e) {
       const t = tipoError(e);
@@ -344,6 +375,7 @@ Formato: texto plano, sin markdown (sin asteriscos ni #); para listas usa línea
       if (t === "appcheck" || t === "api") throw new Error(t === "api" ? "Firebase AI Logic no está activado." : "App Check rechazó la consulta.");
       if (t === "cupo") marcar(model, () => ({ agotado: true }));
       if (t === "modelo") marcar(model, () => ({ noExiste: true }));
+      if (esTimeout(e)) marcar(model, () => ({ lentoHasta: Date.now() + LENTO_MS }));
     }
   }
   const err = new Error("IA no disponible por ahora (todos los modelos fallaron o agotaron su cupo)."); err.intentos = intentos; throw err;

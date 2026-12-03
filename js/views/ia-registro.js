@@ -5,7 +5,7 @@ import { addTx, addIncome, forcePersistLocal } from "../firebase-service.js";
 import { fmt, uid, todayISO, escapeHtml } from "../utils.js";
 import { INCOME_TYPES, DEFAULT_PAY_METHODS } from "../config.js";
 import { openModal, closeModal, toast, submitOnce } from "../components/modals.js";
-import { aiReady, interpretarTexto, leerExtracto } from "../ai.js";
+import { aiReady, interpretarTexto, leerExtracto, precalentar } from "../ai.js";
 
 const norm = (x) => String(x || "").trim().toLowerCase().normalize("NFD").replace(/[̀-ͯ]/g, "").replace(/\s+/g, " ");
 // categoría con la que el usuario suele registrar esa descripción (tiene prioridad sobre la IA)
@@ -43,6 +43,7 @@ export function iaBarHtml() {
 }
 export function wireIaBar(root, onDone) {
   const d = root.querySelector("#ia-dictar"), e = root.querySelector("#ia-extracto");
+  if (d || e) precalentar(); // deja lista la conexión mientras decides qué registrar
   if (d) d.onclick = () => openDictado(onDone);
   if (e) e.onclick = () => openExtracto(onDone);
 }

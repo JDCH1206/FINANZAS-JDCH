@@ -9,7 +9,7 @@ import { toast, confirmDialog, openModal, closeModal, submitOnce, moneyPreview }
 import { notifSupported, notifEnabled, enableNotif, disableNotif } from "../notify.js";
 import { gruposVariantes, openUnificarDescripciones } from "./unificar.js";
 import { buildSankey, aportesNetos } from "./dashboard.js";
-import { aiCfg, aiReady, DEFAULT_CHAINS, usoHoy, reiniciarUso, probarConexion, esLocal, analizarMes, requiereRecarga } from "../ai.js";
+import { aiCfg, aiReady, DEFAULT_CHAINS, usoHoy, reiniciarUso, probarConexion, esLocal, analizarMes, requiereRecarga, precalentar } from "../ai.js";
 
 export function renderSettings(root, onSignOut) {
   const s = getState();
@@ -533,6 +533,7 @@ export function validarRespaldo(d) {
 const estiloRep = () => { try { const v = localStorage.getItem("fz_rep_estilo"); if (v) return v; } catch { /* nada */ } return /SamsungBrowser/i.test(navigator.userAgent) ? "oscuro" : "claro"; };
 function openReportModal() {
   const s = getState();
+  if (aiReady()) precalentar();
   const months = [...new Set(s.txs.map((t) => ym(t.date)).filter(Boolean)), curMonth()];
   const allMonths = [...new Set(months)].sort().reverse();
   openModal("Reporte mensual", `
