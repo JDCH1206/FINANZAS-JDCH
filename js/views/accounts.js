@@ -437,7 +437,8 @@ function openUpdateModal(root, acctId) {
       <div class="row between small mt-1"><span class="muted">Retiro</span><span id="pv-retiro" class="bold">$0</span></div>
       <div class="row between small mt-1"><span class="muted">Rendimiento (crecimiento)</span><span id="pv-rend" class="bold">$0</span></div>
     </div>
-    <button id="u-save" class="btn btn-primary btn-block">Registrar</button>`, {
+    <button id="u-save" class="btn btn-primary btn-block">Registrar</button>
+    ${actualizaciones(acct).length ? `<button id="u-hist" type="button" class="btn btn-ghost btn-block mt-2">📋 Ver actualizaciones anteriores</button>` : ""}`, {
     onMount(b) {
       const newIn = b.querySelector("#u-new"), apIn = b.querySelector("#u-aporte"), retIn = b.querySelector("#u-retiro");
       const pvA = b.querySelector("#pv-aporte"), pvR = b.querySelector("#pv-rend"), pvRet = b.querySelector("#pv-retiro");
@@ -450,6 +451,7 @@ function openUpdateModal(root, acctId) {
         pvR.style.color = rend >= 0 ? "var(--green)" : "var(--red)";
       };
       [newIn, apIn, retIn].forEach((i) => i.addEventListener("input", calc)); calc();
+      const uh = b.querySelector("#u-hist"); if (uh) uh.onclick = () => openUpdatesModal(root, acctId);
       montarOpciones(b, () => {
         anterior = elegido(b, "u-prev") === "borrar" ? baseSinPrevio : saldoHoy;
         b.querySelector("#u-ant").textContent = fmt(anterior); calc();
@@ -462,10 +464,10 @@ function openUpdateModal(root, acctId) {
         const date = b.querySelector("#u-date").value || todayISO();
         const nota = b.querySelector("#u-nota").value.trim();
         const rend = nuevo - anterior - aporte + retiro;
-        const nuevosMovs = [];
-        if (rend !== 0) nuevosMovs.push({ id: uid(), date, amount: rend, note: "Rendimiento", kind: "rendimiento", saldoTras: nuevo });
-        if (aporte > 0) nuevosMovs.push({ id: uid(), date, amount: aporte, note: nota || "Aporte", kind: "aporte" });
-        if (retiro > 0) nuevosMovs.push({ id: uid(), date, amount: -retiro, note: nota || "Retiro", kind: "retiro" });
+        const nuevosMovs = [], updId = uid();
+        if (rend !== 0) nuevosMovs.push({ id: uid(), date, amount: rend, note: "Rendimiento", kind: "rendimiento", saldoTras: nuevo, updId });
+        if (aporte > 0) nuevosMovs.push({ id: uid(), date, amount: aporte, note: nota || "Aporte", kind: "aporte", updId });
+        if (retiro > 0) nuevosMovs.push({ id: uid(), date, amount: -retiro, note: nota || "Retiro", kind: "retiro", updId });
         const borrar = previo && elegido(b, "u-prev") === "borrar";
         const st = getState();
         setState({ accounts: st.accounts.map((a) => a.id === acctId
@@ -556,7 +558,8 @@ function openMovsModal(root, acctId) {
       <div class="mb-3">${rm.map((r) => `<div class="row between small" style="padding:5px 0;border-top:1px solid var(--line)">
         <span>${escapeHtml(monthLabel(r.mes))}${r.parcial ? ' <span class="tiny muted">(parcial)</span>' : r.enCurso ? ' <span class="tiny muted">(en curso)</span>' : ""}</span>
         <span style="text-align:right"><span style="color:${r.rend >= 0 ? "var(--green)" : "var(--red)"}">${r.rend >= 0 ? "+" : "−"}${fmt(Math.abs(r.rend))}</span> <span class="tiny muted">${pctTxt(r.pct)}${r.ea != null && !r.parcial && !r.enCurso ? ` · ≈ ${pctTxt(r.ea, 1)} E.A.` : ""}</span></span></div>`).join("")}</div>` : ""; })()}
-    <button id="m-updbtn" class="btn btn-primary btn-block mb-3">📈 Actualizar saldo (rendimiento / aporte)</button>
+    <button id="m-updbtn" class="btn btn-primary btn-block mb-2">📈 Actualizar saldo (rendimiento / aporte)</button>
+    ${(() => { const n = actualizaciones(acct).length; return n ? `<button id="m-histupd" class="btn btn-ghost btn-block mb-3">📋 Ver actualizaciones (${n})</button>` : `<div class="mb-3"></div>`; })()}
     <p class="tiny muted mb-3">O registra un ajuste manual. Nada de esto afecta tus gastos ni ingresos.</p>
 
     <div class="field"><label class="label">Tipo</label>
@@ -573,6 +576,7 @@ function openMovsModal(root, acctId) {
       let tipo = "suma";
       moneyPreview(b.querySelector("#m-amt"));
       b.querySelector("#m-updbtn").onclick = () => openUpdateModal(root, acctId); // reemplaza el modal
+      const hb = b.querySelector("#m-histupd"); if (hb) hb.onclick = () => openUpdatesModal(root, acctId);
       b.querySelectorAll("[data-tipo]").forEach((c) => c.onclick = () => {
         tipo = c.getAttribute("data-tipo");
         b.querySelectorAll("[data-tipo]").forEach((x) => x.classList.toggle("on", x === c));
@@ -662,5 +666,56 @@ function openEditMovModal(root, acctId, movId) {
         openMovsModal(root, acctId);
       });
     },
+  });
+}
+
+// ===================== LISTADO DE ACTUALIZACIONES DE SALDO =====================
+// Cada "Actualizar saldo" deja uno o varios movimientos (rendimiento, aporte, retiro). Se agrupan por
+// updId (registros nuevos) o, en los viejos, por fecha. El saldo antes/después se reconstruye desde el
+// saldo actual hacia atrás, así refleja las correcciones posteriores.
+const KINDS_UPD = ["rendimiento", "aporte", "retiro"];
+export function actualizaciones(a) {
+  const movs = (a.movs || []).filter((m) => m.date)
+    .sort((x, y) => x.date.localeCompare(y.date) || (x.id > y.id ? 1 : -1));
+  let saldo = (+a.balance || 0) - sum(movs, (m) => +m.amount || 0); // saldo antes del primer movimiento
+  const grupos = [], porClave = new Map();
+  movs.forEach((m) => {
+    const antes = saldo;
+    saldo += +m.amount || 0;
+    if (!KINDS_UPD.includes(m.kind)) return;
+    const clave = m.updId || "f:" + m.date;
+    let g = porClave.get(clave);
+    if (!g) { g = { date: m.date, antes, despues: saldo, rend: 0, aporte: 0, retiro: 0, notas: [] }; porClave.set(clave, g); grupos.push(g); }
+    g.despues = saldo;
+    if (m.kind === "rendimiento") g.rend += +m.amount || 0;
+    if (m.kind === "aporte") g.aporte += +m.amount || 0;
+    if (m.kind === "retiro") g.retiro += +m.amount || 0;
+    if (m.kind !== "rendimiento" && m.note && !["Aporte", "Retiro"].includes(m.note)) g.notas.push(m.note);
+  });
+  return grupos.reverse(); // más reciente primero
+}
+
+function openUpdatesModal(root, acctId) {
+  const acct = (getState().accounts || []).find((a) => a.id === acctId);
+  if (!acct) return;
+  const lista = actualizaciones(acct);
+  const signo = (v) => `${v >= 0 ? "+" : "−"}${fmt(Math.abs(v))}`;
+  const filas = lista.map((g) => {
+    const pct = g.antes > 0 && g.rend ? ` <span class="tiny muted">(${pctTxt(g.rend / g.antes)})</span>` : "";
+    return `<div style="padding:8px 0;border-top:1px solid var(--line)">
+      <div class="row between small"><span class="bold">${fmtDate(g.date)}</span><span>${fmt(g.antes)} → <b>${fmt(g.despues)}</b></span></div>
+      <div class="tiny mt-1" style="display:flex;flex-wrap:wrap;gap:4px 12px">
+        ${g.rend ? `<span>Rendimiento <span style="color:${g.rend >= 0 ? "var(--green)" : "var(--red)"}">${signo(g.rend)}</span>${pct}</span>` : ""}
+        ${g.aporte ? `<span>Aporte <span style="color:var(--green)">${signo(g.aporte)}</span></span>` : ""}
+        ${g.retiro ? `<span>Retiro <span style="color:var(--red)">${signo(g.retiro)}</span></span>` : ""}
+      </div>
+      ${g.notas.length ? `<div class="tiny muted">${escapeHtml(g.notas.join(" · "))}</div>` : ""}
+    </div>`;
+  }).join("");
+  openModal(`Actualizaciones · ${escapeHtml(acct.name)}`, `
+    <p class="tiny muted mb-2">Cada vez que usaste "Actualizar saldo": saldo antes → después y en qué se fue la diferencia.</p>
+    ${filas || `<div class="muted small">Aún no hay actualizaciones.</div>`}
+    <button id="up-back" class="btn btn-ghost btn-block mt-3">← Volver a movimientos</button>`, {
+    onMount(b) { b.querySelector("#up-back").onclick = () => openMovsModal(root, acctId); },
   });
 }

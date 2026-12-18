@@ -4,11 +4,11 @@ App de finanzas personales: clasificación COICOP, presupuesto editable por mes 
 
 ## Estado actual y cómo continuar (flujo de trabajo)
 
-**Versión actual: caché v135.** Si retomas el proyecto desde otro equipo o el celular, sigue este flujo para no pisar cambios (una vez se duplicó trabajo por editar en paralelo).
+**Versión actual: caché v136.** Si retomas el proyecto desde otro equipo o el celular, sigue este flujo para no pisar cambios (una vez se duplicó trabajo por editar en paralelo).
 
 **Arranque rápido en otra sesión (celular u otro PC):**
 1. Abre Claude Code (web `claude.ai/code` o la app) con tu cuenta y conecta el repo `jdch1206/FINANZAS-JDCH`.
-2. `git pull origin main` (trae lo último — vamos en v135). El desarrollo va directo sobre `main`.
+2. `git pull origin main` (trae lo último — vamos en v136). El desarrollo va directo sobre `main`.
 3. Trabaja. Para probar local: `python -m http.server 8000` en la raíz del repo (no hay Node/npm).
 4. En **cada cambio de código**: sube el caché del SW (`const CACHE = "finanzas-jdch-vNN"` en `sw.js`, NN+1) y anota el cambio en el changelog de abajo. Saltarse esto es la causa #1 de "mi cambio no se ve".
 5. `git commit` + `git push origin main` al terminar (los cambios quedan como commit lineal sobre `main`; ver el changelog para el historial de versiones).
@@ -112,7 +112,11 @@ flowchart TD
 
 ## Novedades (changelog)
 
-La app no usa versión numérica formal; la referencia técnica es la constante `CACHE` del service worker (`sw.js`), hoy **v135**. Cambios por fecha (más reciente primero):
+La app no usa versión numérica formal; la referencia técnica es la constante `CACHE` del service worker (`sw.js`), hoy **v136**. Cambios por fecha (más reciente primero):
+
+### 2026-12-18 · caché v136 — Listado de actualizaciones de saldo
+- 📋 **«Ver actualizaciones»** (en Movimientos de la cuenta y en «Actualizar saldo»): cada vez que se usó «Actualizar saldo», con fecha, saldo antes → después, rendimiento (y % sobre el saldo de antes), aporte, retiro y nota. Más reciente primero.
+- Los movimientos de una misma actualización quedan enlazados por `updId`; los registros viejos se agrupan por fecha. El saldo antes/después se reconstruye desde el saldo actual, así refleja las correcciones. Las sumas/restas manuales y transferencias no salen en este listado.
 
 ### 2026-12-18 · caché v135 — Elegir si borrar la actualización anterior y registrar retiros
 - 🔁 **«Actualizar saldo» deja elegir qué hacer con la actualización anterior** (si fue lo último registrado): «Mantenerla» o «Borrarla y reemplazar». Al reemplazar, el rendimiento se calcula desde el saldo de antes de esa actualización (o desde el saldo actual si ya se corrigió a mano).
