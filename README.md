@@ -4,11 +4,11 @@ App de finanzas personales: clasificación COICOP, presupuesto editable por mes 
 
 ## Estado actual y cómo continuar (flujo de trabajo)
 
-**Versión actual: caché v134.** Si retomas el proyecto desde otro equipo o el celular, sigue este flujo para no pisar cambios (una vez se duplicó trabajo por editar en paralelo).
+**Versión actual: caché v135.** Si retomas el proyecto desde otro equipo o el celular, sigue este flujo para no pisar cambios (una vez se duplicó trabajo por editar en paralelo).
 
 **Arranque rápido en otra sesión (celular u otro PC):**
 1. Abre Claude Code (web `claude.ai/code` o la app) con tu cuenta y conecta el repo `jdch1206/FINANZAS-JDCH`.
-2. `git pull origin main` (trae lo último — vamos en v134). El desarrollo va directo sobre `main`.
+2. `git pull origin main` (trae lo último — vamos en v135). El desarrollo va directo sobre `main`.
 3. Trabaja. Para probar local: `python -m http.server 8000` en la raíz del repo (no hay Node/npm).
 4. En **cada cambio de código**: sube el caché del SW (`const CACHE = "finanzas-jdch-vNN"` en `sw.js`, NN+1) y anota el cambio en el changelog de abajo. Saltarse esto es la causa #1 de "mi cambio no se ve".
 5. `git commit` + `git push origin main` al terminar (los cambios quedan como commit lineal sobre `main`; ver el changelog para el historial de versiones).
@@ -112,7 +112,14 @@ flowchart TD
 
 ## Novedades (changelog)
 
-La app no usa versión numérica formal; la referencia técnica es la constante `CACHE` del service worker (`sw.js`), hoy **v134**. Cambios por fecha (más reciente primero):
+La app no usa versión numérica formal; la referencia técnica es la constante `CACHE` del service worker (`sw.js`), hoy **v135**. Cambios por fecha (más reciente primero):
+
+### 2026-12-18 · caché v135 — Elegir si borrar la actualización anterior y registrar retiros
+- 🔁 **«Actualizar saldo» deja elegir qué hacer con la actualización anterior** (si fue lo último registrado): «Mantenerla» o «Borrarla y reemplazar». Al reemplazar, el rendimiento se calcula desde el saldo de antes de esa actualización (o desde el saldo actual si ya se corrigió a mano).
+- 💸 **Retiros en «Actualizar saldo»**: campo «¿Sacaste dinero?». El retiro queda como movimiento propio (`kind: "retiro"`) y no se cuenta como rendimiento negativo.
+- ✏️ **«Editar cuenta»**: si cambias el saldo y lo último fue un rendimiento, eliges «Corregirlo» o «Dejarlo así» (botones; se quitó la casilla con texto largo).
+- 🗑️ Borrar un rendimiento desde el historial: si el saldo sigue siendo el que dejó ese registro, se deshace (vuelve el saldo anterior); si el saldo ya se cambió después, el saldo se respeta. Los rendimientos nuevos guardan `saldoTras` para saberlo.
+- Editar un rendimiento ya no cambia el saldo (es lo que dice el banco); editar un aporte, retiro o suma/resta sí lo mueve. Sin casillas.
 
 ### 2026-12-18 · caché v134 — Corregir rendimientos al arreglar un saldo errado
 - 🐞 **La tabla «Rendimiento mensual por cuenta» no se corregía al arreglar un saldo mal escrito.** «Actualizar saldo» guarda la diferencia como movimiento de rendimiento; corregir luego el saldo con «Editar cuenta» solo cambiaba el saldo y el rendimiento falso seguía en la tabla (y en Prom./mes y Rentab.). Ahora «Editar cuenta» trae marcada la opción de corregir también el último rendimiento con la misma diferencia (si queda en 0 se elimina).

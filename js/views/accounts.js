@@ -341,30 +341,44 @@ function drawList(root) {
   }));
 }
 
+// último movimiento de una cuenta (por fecha) y, si es un rendimiento, ese rendimiento
+function ultimoRend(acct) {
+  const u = (acct?.movs || []).slice()
+    .sort((x, y) => (y.date || "").localeCompare(x.date || "") || (y.id > x.id ? 1 : -1))[0];
+  return u?.kind === "rendimiento" ? u : null;
+}
+const movTxt = (m) => `${fmtDate(m.date)} · ${m.amount >= 0 ? "+" : "−"}${fmt(Math.abs(m.amount))}`;
+// dos botones para elegir una opción (devuelve el HTML; leer la elegida con elegido(b, id))
+const opciones = (id, ops, sel) => `<div class="row gap-2" data-opc="${id}">${ops.map(([v, t]) =>
+  `<button type="button" class="chip flex1 ${v === sel ? "on" : ""}" data-v="${v}">${t}</button>`).join("")}</div>`;
+function montarOpciones(b, onChange) {
+  b.querySelectorAll("[data-opc]").forEach((g) => g.querySelectorAll("[data-v]").forEach((c) => c.onclick = () => {
+    g.querySelectorAll("[data-v]").forEach((x) => x.classList.toggle("on", x === c)); onChange?.();
+  }));
+}
+const elegido = (b, id) => b.querySelector(`[data-opc="${id}"] .on`)?.getAttribute("data-v");
+
 function openAcctModal(root, acct) {
   const s = getState();
   const editing = !!acct;
-  // último rendimiento (el que suele quedar mal si se escribió un saldo errado en "Actualizar saldo")
-  const lastRend = editing ? (acct.movs || []).filter((m) => m.kind === "rendimiento")
-    .sort((x, y) => (y.date || "").localeCompare(x.date || "") || (y.id > x.id ? 1 : -1))[0] : null;
+  // si lo último registrado fue un rendimiento ("Actualizar saldo") y cambias el saldo, eliges si
+  // ese rendimiento se corrige con la diferencia o se deja como está
+  const lastRend = editing ? ultimoRend(acct) : null;
   const typeOpts = ACCOUNT_TYPES.map((t) => `<option ${acct?.type === t ? "selected" : ""}>${t}</option>`).join("");
   openModal(editing ? "Editar cuenta" : "Nueva cuenta", `
     <div class="field"><label class="label">Nombre</label><input id="a-name" class="input" placeholder="Ej: Banco Caja Social" value="${escapeHtml(acct?.name || "")}"></div>
     <div class="field"><label class="label">Tipo</label><select id="a-type" class="input">${typeOpts}</select></div>
     <div class="field"><label class="label">Saldo actual (COP)</label><input id="a-bal" class="input" type="number" value="${acct?.balance ?? ""}" placeholder="0"></div>
-    ${lastRend ? `<label class="row gap-2 small mb-3" style="align-items:flex-start"><input type="checkbox" id="a-fixrend" checked style="margin-top:3px">
-      <span>Si cambias el saldo, corregir también el último rendimiento registrado (${fmtDate(lastRend.date)} · ${lastRend.amount >= 0 ? "+" : "−"}${fmt(Math.abs(lastRend.amount))}) para que la tabla de rendimientos cuadre. <span id="a-fixpv" class="muted"></span></span></label>` : ""}
+    ${lastRend ? `<div class="field" id="a-rendbox" style="display:none"><label class="label">Último rendimiento (${movTxt(lastRend)})</label>
+      ${opciones("a-rend", [["corregir", "Corregirlo"], ["dejar", "Dejarlo así"]], "corregir")}</div>` : ""}
     <button id="a-save" class="btn btn-primary btn-block">${editing ? "Guardar cambios" : "Crear cuenta"}</button>`, {
     onMount(b) {
       moneyPreview(b.querySelector("#a-bal"));
-      const fixPv = b.querySelector("#a-fixpv");
-      if (fixPv) {
-        const upd = () => {
-          const delta = (+b.querySelector("#a-bal").value || 0) - (+acct.balance || 0);
-          const nr = (+lastRend.amount || 0) + delta;
-          fixPv.textContent = delta ? `Quedaría en ${nr >= 0 ? "+" : "−"}${fmt(Math.abs(nr))}.` : "";
-        };
-        b.querySelector("#a-bal").addEventListener("input", upd); upd();
+      const rendBox = b.querySelector("#a-rendbox");
+      if (rendBox) {
+        montarOpciones(b);
+        const ver = () => { rendBox.style.display = (+b.querySelector("#a-bal").value || 0) !== (+acct.balance || 0) ? "" : "none"; };
+        b.querySelector("#a-bal").addEventListener("input", ver); ver();
       }
       submitOnce(b.querySelector("#a-save"), async () => {
         const name = b.querySelector("#a-name").value.trim();
@@ -372,12 +386,12 @@ function openAcctModal(root, acct) {
         const data = { name, type: b.querySelector("#a-type").value, balance: +b.querySelector("#a-bal").value || 0 };
         if (editing) {
           const delta = data.balance - (+acct.balance || 0);
-          const fixRend = delta !== 0 && lastRend && b.querySelector("#a-fixrend")?.checked;
+          const fixRend = delta !== 0 && lastRend && elegido(b, "a-rend") === "corregir";
           const st = getState();
           setState({ accounts: st.accounts.map((a) => {
             if (a.id !== acct.id) return a;
             if (!fixRend) return { ...a, ...data };
-            const movs = (a.movs || []).map((m) => m.id === lastRend.id ? { ...m, amount: (+m.amount || 0) + delta } : m)
+            const movs = (a.movs || []).map((m) => m.id === lastRend.id ? { ...m, amount: (+m.amount || 0) + delta, saldoTras: data.balance } : m)
               .filter((m) => !(m.id === lastRend.id && m.amount === 0));
             return { ...a, ...data, movs };
           }) });
@@ -396,49 +410,67 @@ function openUpdateModal(root, acctId) {
   const s = getState();
   const acct = (s.accounts || []).find((a) => a.id === acctId);
   if (!acct) return;
-  const anterior = +acct.balance || 0;
+  const saldoHoy = +acct.balance || 0;
+  const previo = ultimoRend(acct);
+  // al reemplazar: si el saldo sigue siendo el que dejó esa actualización, se vuelve al saldo de antes;
+  // si ya se cambió a mano después, se parte del saldo actual
+  const baseSinPrevio = previo ? (previo.saldoTras != null && +previo.saldoTras === saldoHoy ? saldoHoy - (+previo.amount || 0) : saldoHoy) : saldoHoy;
+  let anterior = saldoHoy;
 
   openModal(`Actualizar saldo · ${escapeHtml(acct.name)}`, `
+    ${previo ? `<div class="field"><label class="label">Actualización anterior (${movTxt(previo)})</label>
+      ${opciones("u-prev", [["mantener", "Mantenerla"], ["borrar", "Borrarla y reemplazar"]], "mantener")}</div>` : ""}
     <div class="row between" style="padding:8px 0;border-bottom:1px solid var(--line)">
-      <span class="small muted">Saldo anterior</span><span class="small bold">${fmt(anterior)}</span></div>
+      <span class="small muted">Saldo anterior</span><span id="u-ant" class="small bold">${fmt(saldoHoy)}</span></div>
     <div class="field mt-3"><label class="label">Nuevo saldo total (lo que ves en el banco)</label>
       <input id="u-new" class="input" type="number" inputmode="numeric" placeholder="0"></div>
     <div class="field"><label class="label">¿Agregaste dinero extra? (aporte, opcional)</label>
       <input id="u-aporte" class="input" type="number" inputmode="numeric" placeholder="0"></div>
-    <div class="field"><label class="label">Nota del aporte (opcional)</label>
-      <input id="u-nota" class="input" placeholder="Ej: aporte quincena, traslado"></div>
+    <div class="field"><label class="label">¿Sacaste dinero? (retiro, opcional)</label>
+      <input id="u-retiro" class="input" type="number" inputmode="numeric" placeholder="0"></div>
+    <div class="field"><label class="label">Nota del aporte o retiro (opcional)</label>
+      <input id="u-nota" class="input" placeholder="Ej: aporte quincena, retiro para gastos"></div>
     <div class="field"><label class="label">Fecha</label><input id="u-date" class="input" type="date" value="${todayISO()}"></div>
 
     <div class="card mb-3" id="u-preview" style="background:var(--panel-2)">
       <div class="row between small"><span class="muted">Aporte extra</span><span id="pv-aporte" class="bold">$0</span></div>
+      <div class="row between small mt-1"><span class="muted">Retiro</span><span id="pv-retiro" class="bold">$0</span></div>
       <div class="row between small mt-1"><span class="muted">Rendimiento (crecimiento)</span><span id="pv-rend" class="bold">$0</span></div>
     </div>
     <button id="u-save" class="btn btn-primary btn-block">Registrar</button>`, {
     onMount(b) {
-      const newIn = b.querySelector("#u-new"), apIn = b.querySelector("#u-aporte");
-      const pvA = b.querySelector("#pv-aporte"), pvR = b.querySelector("#pv-rend");
+      const newIn = b.querySelector("#u-new"), apIn = b.querySelector("#u-aporte"), retIn = b.querySelector("#u-retiro");
+      const pvA = b.querySelector("#pv-aporte"), pvR = b.querySelector("#pv-rend"), pvRet = b.querySelector("#pv-retiro");
+      [newIn, apIn, retIn].forEach((i) => moneyPreview(i));
       const calc = () => {
-        const nuevo = +newIn.value || 0, aporte = Math.max(0, +apIn.value || 0);
-        const rend = nuevo - anterior - aporte;
-        pvA.textContent = fmt(aporte);
+        const nuevo = +newIn.value || 0, aporte = Math.max(0, +apIn.value || 0), retiro = Math.abs(+retIn.value || 0);
+        const rend = nuevo - anterior - aporte + retiro; // el retiro no es pérdida: se suma de vuelta
+        pvA.textContent = fmt(aporte); pvRet.textContent = retiro ? "−" + fmt(retiro) : fmt(0);
         pvR.textContent = (rend >= 0 ? "+" : "−") + fmt(Math.abs(rend));
         pvR.style.color = rend >= 0 ? "var(--green)" : "var(--red)";
       };
-      newIn.addEventListener("input", calc); apIn.addEventListener("input", calc); calc();
+      [newIn, apIn, retIn].forEach((i) => i.addEventListener("input", calc)); calc();
+      montarOpciones(b, () => {
+        anterior = elegido(b, "u-prev") === "borrar" ? baseSinPrevio : saldoHoy;
+        b.querySelector("#u-ant").textContent = fmt(anterior); calc();
+      });
 
       submitOnce(b.querySelector("#u-save"), async () => {
         const nuevo = +newIn.value;
         if (!newIn.value || nuevo < 0) return toast("Escribe el nuevo saldo total", true);
-        const aporte = Math.max(0, +apIn.value || 0);
+        const aporte = Math.max(0, +apIn.value || 0), retiro = Math.abs(+retIn.value || 0);
         const date = b.querySelector("#u-date").value || todayISO();
         const nota = b.querySelector("#u-nota").value.trim();
-        const rend = nuevo - anterior - aporte;
+        const rend = nuevo - anterior - aporte + retiro;
         const nuevosMovs = [];
-        if (rend !== 0) nuevosMovs.push({ id: uid(), date, amount: rend, note: "Rendimiento", kind: "rendimiento" });
+        if (rend !== 0) nuevosMovs.push({ id: uid(), date, amount: rend, note: "Rendimiento", kind: "rendimiento", saldoTras: nuevo });
         if (aporte > 0) nuevosMovs.push({ id: uid(), date, amount: aporte, note: nota || "Aporte", kind: "aporte" });
+        if (retiro > 0) nuevosMovs.push({ id: uid(), date, amount: -retiro, note: nota || "Retiro", kind: "retiro" });
+        const borrar = previo && elegido(b, "u-prev") === "borrar";
         const st = getState();
         setState({ accounts: st.accounts.map((a) => a.id === acctId
-          ? { ...a, balance: nuevo, lastSaldoUpdate: date, movs: [...nuevosMovs, ...(a.movs || [])] } : a) });
+          ? { ...a, balance: nuevo, lastSaldoUpdate: date,
+              movs: [...nuevosMovs, ...(a.movs || []).filter((m) => !(borrar && m.id === previo.id))] } : a) });
         persist(); closeModal(); renderAccounts(root);
         toast(`Saldo actualizado · rendimiento ${rend >= 0 ? "+" : "−"}${fmt(Math.abs(rend))}`);
       });
@@ -451,6 +483,7 @@ function openUpdateModal(root, acctId) {
 function movLabel(m) {
   if (m.kind === "rendimiento") return "Rendimiento";
   if (m.kind === "aporte") return m.note || "Aporte";
+  if (m.kind === "retiro") return m.note || "Retiro";
   if (m.kind === "transfer") return m.note || "Transferencia";
   return m.note || ((+m.amount || 0) >= 0 ? "Suma" : "Resta");
 }
@@ -504,7 +537,7 @@ function openMovsModal(root, acctId) {
   const listHtml = movs.length
     ? movs.map((m) => {
         const pos = (+m.amount || 0) >= 0;
-        const tag = m.kind === "rendimiento" ? " · rend." : m.kind === "aporte" ? " · aporte" : m.kind === "transfer" ? " · transf." : "";
+        const tag = m.kind === "rendimiento" ? " · rend." : m.kind === "aporte" ? " · aporte" : m.kind === "retiro" ? " · retiro" : m.kind === "transfer" ? " · transf." : "";
         return `<div class="tx-row">
           <div class="flex1"><div class="tx-desc">${escapeHtml(movLabel(m))}</div><div class="tx-meta">${fmtDate(m.date)}${tag}</div></div>
           <div class="tx-amt" style="color:${pos ? "var(--green)" : "var(--red)"}">${pos ? "+" : "−"}${fmt(Math.abs(m.amount))}</div>
@@ -578,8 +611,9 @@ function openMovsModal(root, acctId) {
           }) });
           persist(); renderAccounts(root); toast("Transferencia eliminada"); openMovsModal(root, acctId); return;
         }
+        const revierte = m.kind !== "rendimiento" || (m.saldoTras != null && +a.balance === +m.saldoTras);
         setState({ accounts: st.accounts.map((x) => x.id === acctId
-          ? { ...x, balance: (+x.balance || 0) - (+m.amount || 0), movs: (x.movs || []).filter((y) => y.id !== m.id) } : x) });
+          ? { ...x, balance: revierte ? (+x.balance || 0) - (+m.amount || 0) : x.balance, movs: (x.movs || []).filter((y) => y.id !== m.id) } : x) });
         persist(); renderAccounts(root);
         toast("Movimiento eliminado"); openMovsModal(root, acctId);
       });
@@ -588,30 +622,22 @@ function openMovsModal(root, acctId) {
 }
 
 // Editar un movimiento propio de la cuenta (rendimiento, aporte, suma/resta). Las transferencias
-// no se editan aquí (tienen dos patas). Opción de mover el saldo con la diferencia o dejarlo como está
-// (útil si ya corregiste el saldo con "Editar cuenta" y solo falta arreglar el rendimiento).
+// no se editan aquí (tienen dos patas). Corregir un rendimiento no cambia el saldo (el saldo es lo que
+// dice el banco); corregir un aporte o una suma/resta sí mueve el saldo con la diferencia.
 function openEditMovModal(root, acctId, movId) {
   const s = getState();
   const acct = (s.accounts || []).find((a) => a.id === acctId);
   const m = (acct?.movs || []).find((x) => x.id === movId);
   if (!m) return;
-  const bal = +acct.balance || 0;
   openModal(`Editar movimiento · ${escapeHtml(acct.name)}`, `
     <div class="field"><label class="label">Monto (COP, negativo = resta)</label><input id="e-amt" class="input" type="number" inputmode="numeric" value="${+m.amount || 0}"></div>
     ${m.kind === "rendimiento" ? "" : `<div class="field"><label class="label">Descripción</label><input id="e-note" class="input" value="${escapeHtml(m.note || "")}"></div>`}
     <div class="field"><label class="label">Fecha</label><input id="e-date" class="input" type="date" value="${escapeHtml(m.date || todayISO())}"></div>
-    <label class="row gap-2 small mb-3" style="align-items:flex-start"><input type="checkbox" id="e-bal" style="margin-top:3px">
-      <span>Ajustar también el saldo de la cuenta con la diferencia <span id="e-pv" class="muted"></span><br>
-      <span class="tiny muted">Déjalo sin marcar si el saldo actual (${fmt(bal)}) ya es el correcto.</span></span></label>
     <button id="e-save" class="btn btn-primary btn-block">Guardar</button>`, {
     onMount(b) {
-      const amtIn = b.querySelector("#e-amt"), chk = b.querySelector("#e-bal"), pv = b.querySelector("#e-pv");
+      const amtIn = b.querySelector("#e-amt");
       moneyPreview(amtIn);
-      const upd = () => {
-        const delta = (+amtIn.value || 0) - (+m.amount || 0);
-        pv.textContent = delta ? `(${fmt(bal)} → ${fmt(bal + delta)})` : "";
-      };
-      amtIn.addEventListener("input", upd); upd();
+      const mueveSaldo = m.kind !== "rendimiento"; // el rendimiento sale del saldo real: corregirlo no cambia el saldo
       submitOnce(b.querySelector("#e-save"), async () => {
         const amount = +amtIn.value || 0;
         const date = b.querySelector("#e-date").value || m.date;
@@ -629,7 +655,7 @@ function openEditMovModal(root, acctId, movId) {
             if (x.kind === "suma" || x.kind === "resta") nx.kind = amount < 0 ? "resta" : "suma";
             return nx;
           });
-          return { ...a, movs, balance: chk.checked ? (+a.balance || 0) + delta : a.balance };
+          return { ...a, movs, balance: mueveSaldo ? (+a.balance || 0) + delta : a.balance };
         }) });
         persist(); renderAccounts(root);
         toast(amount === 0 ? "Movimiento eliminado" : "Movimiento actualizado");
