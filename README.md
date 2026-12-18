@@ -4,11 +4,11 @@ App de finanzas personales: clasificación COICOP, presupuesto editable por mes 
 
 ## Estado actual y cómo continuar (flujo de trabajo)
 
-**Versión actual: caché v133.** Si retomas el proyecto desde otro equipo o el celular, sigue este flujo para no pisar cambios (una vez se duplicó trabajo por editar en paralelo).
+**Versión actual: caché v134.** Si retomas el proyecto desde otro equipo o el celular, sigue este flujo para no pisar cambios (una vez se duplicó trabajo por editar en paralelo).
 
 **Arranque rápido en otra sesión (celular u otro PC):**
 1. Abre Claude Code (web `claude.ai/code` o la app) con tu cuenta y conecta el repo `jdch1206/FINANZAS-JDCH`.
-2. `git pull origin main` (trae lo último — vamos en v133). El desarrollo va directo sobre `main`.
+2. `git pull origin main` (trae lo último — vamos en v134). El desarrollo va directo sobre `main`.
 3. Trabaja. Para probar local: `python -m http.server 8000` en la raíz del repo (no hay Node/npm).
 4. En **cada cambio de código**: sube el caché del SW (`const CACHE = "finanzas-jdch-vNN"` en `sw.js`, NN+1) y anota el cambio en el changelog de abajo. Saltarse esto es la causa #1 de "mi cambio no se ve".
 5. `git commit` + `git push origin main` al terminar (los cambios quedan como commit lineal sobre `main`; ver el changelog para el historial de versiones).
@@ -112,7 +112,13 @@ flowchart TD
 
 ## Novedades (changelog)
 
-La app no usa versión numérica formal; la referencia técnica es la constante `CACHE` del service worker (`sw.js`), hoy **v133**. Cambios por fecha (más reciente primero):
+La app no usa versión numérica formal; la referencia técnica es la constante `CACHE` del service worker (`sw.js`), hoy **v134**. Cambios por fecha (más reciente primero):
+
+### 2026-12-18 · caché v134 — Corregir rendimientos al arreglar un saldo errado
+- 🐞 **La tabla «Rendimiento mensual por cuenta» no se corregía al arreglar un saldo mal escrito.** «Actualizar saldo» guarda la diferencia como movimiento de rendimiento; corregir luego el saldo con «Editar cuenta» solo cambiaba el saldo y el rendimiento falso seguía en la tabla (y en Prom./mes y Rentab.). Ahora «Editar cuenta» trae marcada la opción de corregir también el último rendimiento con la misma diferencia (si queda en 0 se elimina).
+- ✏️ **Editar movimientos de una cuenta** (rendimiento, aporte, suma/resta) desde su historial: monto, fecha y nota, con la opción de mover o no el saldo con la diferencia (sin marcar si el saldo ya es el correcto). Las transferencias se siguen borrando, no editando.
+- El detalle «Rendimiento por mes» de la cuenta muestra en rojo con «−» los meses negativos.
+- 🐞 Abrir «Actualizar saldo» o «Editar movimiento» desde Movimientos ya no descuadra el historial del navegador: antes se cerraba el modal y se abría otro, y al cerrar el siguiente el botón atrás retrocedía de más (podía salirse de la app). Ahora el modal se reemplaza.
 
 ### 2026-12-03 · caché v133 — IA más rápida
 - ⚡ **Razonamiento BAJO en todas las consultas** (`thinkingLevel: LOW`): antes solo lo usaban recibos, facturas y extractos; dictado, análisis del mes, preguntas y la prueba de conexión usaban el razonamiento largo por defecto (en las pruebas de oct: dictado ≈ 23 s, pregunta ≈ 29 s, análisis ≈ 41 s; con LOW los recibos bajaron de 47–90 s a ≈ 16 s). Si un modelo no acepta la opción, se repite sin ella.

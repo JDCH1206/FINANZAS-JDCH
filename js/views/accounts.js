@@ -344,19 +344,44 @@ function drawList(root) {
 function openAcctModal(root, acct) {
   const s = getState();
   const editing = !!acct;
+  // último rendimiento (el que suele quedar mal si se escribió un saldo errado en "Actualizar saldo")
+  const lastRend = editing ? (acct.movs || []).filter((m) => m.kind === "rendimiento")
+    .sort((x, y) => (y.date || "").localeCompare(x.date || "") || (y.id > x.id ? 1 : -1))[0] : null;
   const typeOpts = ACCOUNT_TYPES.map((t) => `<option ${acct?.type === t ? "selected" : ""}>${t}</option>`).join("");
   openModal(editing ? "Editar cuenta" : "Nueva cuenta", `
     <div class="field"><label class="label">Nombre</label><input id="a-name" class="input" placeholder="Ej: Banco Caja Social" value="${escapeHtml(acct?.name || "")}"></div>
     <div class="field"><label class="label">Tipo</label><select id="a-type" class="input">${typeOpts}</select></div>
     <div class="field"><label class="label">Saldo actual (COP)</label><input id="a-bal" class="input" type="number" value="${acct?.balance ?? ""}" placeholder="0"></div>
+    ${lastRend ? `<label class="row gap-2 small mb-3" style="align-items:flex-start"><input type="checkbox" id="a-fixrend" checked style="margin-top:3px">
+      <span>Si cambias el saldo, corregir también el último rendimiento registrado (${fmtDate(lastRend.date)} · ${lastRend.amount >= 0 ? "+" : "−"}${fmt(Math.abs(lastRend.amount))}) para que la tabla de rendimientos cuadre. <span id="a-fixpv" class="muted"></span></span></label>` : ""}
     <button id="a-save" class="btn btn-primary btn-block">${editing ? "Guardar cambios" : "Crear cuenta"}</button>`, {
     onMount(b) {
       moneyPreview(b.querySelector("#a-bal"));
+      const fixPv = b.querySelector("#a-fixpv");
+      if (fixPv) {
+        const upd = () => {
+          const delta = (+b.querySelector("#a-bal").value || 0) - (+acct.balance || 0);
+          const nr = (+lastRend.amount || 0) + delta;
+          fixPv.textContent = delta ? `Quedaría en ${nr >= 0 ? "+" : "−"}${fmt(Math.abs(nr))}.` : "";
+        };
+        b.querySelector("#a-bal").addEventListener("input", upd); upd();
+      }
       submitOnce(b.querySelector("#a-save"), async () => {
         const name = b.querySelector("#a-name").value.trim();
         if (!name) return toast("Falta el nombre", true);
         const data = { name, type: b.querySelector("#a-type").value, balance: +b.querySelector("#a-bal").value || 0 };
-        if (editing) setState({ accounts: s.accounts.map((a) => a.id === acct.id ? { ...a, ...data } : a) });
+        if (editing) {
+          const delta = data.balance - (+acct.balance || 0);
+          const fixRend = delta !== 0 && lastRend && b.querySelector("#a-fixrend")?.checked;
+          const st = getState();
+          setState({ accounts: st.accounts.map((a) => {
+            if (a.id !== acct.id) return a;
+            if (!fixRend) return { ...a, ...data };
+            const movs = (a.movs || []).map((m) => m.id === lastRend.id ? { ...m, amount: (+m.amount || 0) + delta } : m)
+              .filter((m) => !(m.id === lastRend.id && m.amount === 0));
+            return { ...a, ...data, movs };
+          }) });
+        }
         else setState({ accounts: [...s.accounts, { id: uid(), ...data }] });
         persist(); closeModal(); renderAccounts(root); toast(editing ? "Cuenta actualizada" : "Cuenta creada");
       });
@@ -483,6 +508,7 @@ function openMovsModal(root, acctId) {
         return `<div class="tx-row">
           <div class="flex1"><div class="tx-desc">${escapeHtml(movLabel(m))}</div><div class="tx-meta">${fmtDate(m.date)}${tag}</div></div>
           <div class="tx-amt" style="color:${pos ? "var(--green)" : "var(--red)"}">${pos ? "+" : "−"}${fmt(Math.abs(m.amount))}</div>
+          ${m.kind !== "transfer" ? `<button class="icon-btn" data-editmov="${m.id}" aria-label="Editar movimiento"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 20h9M16.5 3.5a2.1 2.1 0 013 3L7 19l-4 1 1-4z"/></svg></button>` : ""}
           <button class="icon-btn" data-delmov="${m.id}" aria-label="Eliminar movimiento"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 6h18M8 6V4h8v2m-9 0v14h10V6"/></svg></button>
         </div>`;
       }).join("")
@@ -496,7 +522,7 @@ function openMovsModal(root, acctId) {
     ${(() => { const rm = rendMensual(acct).slice().reverse(); return rm.length ? `<div class="card-title" style="margin:0 0 6px">Rendimiento por mes</div>
       <div class="mb-3">${rm.map((r) => `<div class="row between small" style="padding:5px 0;border-top:1px solid var(--line)">
         <span>${escapeHtml(monthLabel(r.mes))}${r.parcial ? ' <span class="tiny muted">(parcial)</span>' : r.enCurso ? ' <span class="tiny muted">(en curso)</span>' : ""}</span>
-        <span style="text-align:right"><span style="color:var(--green)">+${fmt(r.rend)}</span> <span class="tiny muted">${pctTxt(r.pct)}${r.ea != null && !r.parcial && !r.enCurso ? ` · ≈ ${pctTxt(r.ea, 1)} E.A.` : ""}</span></span></div>`).join("")}</div>` : ""; })()}
+        <span style="text-align:right"><span style="color:${r.rend >= 0 ? "var(--green)" : "var(--red)"}">${r.rend >= 0 ? "+" : "−"}${fmt(Math.abs(r.rend))}</span> <span class="tiny muted">${pctTxt(r.pct)}${r.ea != null && !r.parcial && !r.enCurso ? ` · ≈ ${pctTxt(r.ea, 1)} E.A.` : ""}</span></span></div>`).join("")}</div>` : ""; })()}
     <button id="m-updbtn" class="btn btn-primary btn-block mb-3">📈 Actualizar saldo (rendimiento / aporte)</button>
     <p class="tiny muted mb-3">O registra un ajuste manual. Nada de esto afecta tus gastos ni ingresos.</p>
 
@@ -513,7 +539,7 @@ function openMovsModal(root, acctId) {
     onMount(b) {
       let tipo = "suma";
       moneyPreview(b.querySelector("#m-amt"));
-      b.querySelector("#m-updbtn").onclick = () => { closeModal(); openUpdateModal(root, acctId); };
+      b.querySelector("#m-updbtn").onclick = () => openUpdateModal(root, acctId); // reemplaza el modal
       b.querySelectorAll("[data-tipo]").forEach((c) => c.onclick = () => {
         tipo = c.getAttribute("data-tipo");
         b.querySelectorAll("[data-tipo]").forEach((x) => x.classList.toggle("on", x === c));
@@ -534,6 +560,9 @@ function openMovsModal(root, acctId) {
         openMovsModal(root, acctId); // refresca saldo e historial
       }, "Registrando…");
 
+      b.querySelectorAll("[data-editmov]").forEach((btn) => btn.onclick = () => {
+        openEditMovModal(root, acctId, btn.getAttribute("data-editmov")); // reemplaza el modal (sin closeModal: descuadra el historial)
+      });
       b.querySelectorAll("[data-delmov]").forEach((btn) => btn.onclick = () => {
         const st = getState();
         const a = st.accounts.find((x) => x.id === acctId);
@@ -553,6 +582,58 @@ function openMovsModal(root, acctId) {
           ? { ...x, balance: (+x.balance || 0) - (+m.amount || 0), movs: (x.movs || []).filter((y) => y.id !== m.id) } : x) });
         persist(); renderAccounts(root);
         toast("Movimiento eliminado"); openMovsModal(root, acctId);
+      });
+    },
+  });
+}
+
+// Editar un movimiento propio de la cuenta (rendimiento, aporte, suma/resta). Las transferencias
+// no se editan aquí (tienen dos patas). Opción de mover el saldo con la diferencia o dejarlo como está
+// (útil si ya corregiste el saldo con "Editar cuenta" y solo falta arreglar el rendimiento).
+function openEditMovModal(root, acctId, movId) {
+  const s = getState();
+  const acct = (s.accounts || []).find((a) => a.id === acctId);
+  const m = (acct?.movs || []).find((x) => x.id === movId);
+  if (!m) return;
+  const bal = +acct.balance || 0;
+  openModal(`Editar movimiento · ${escapeHtml(acct.name)}`, `
+    <div class="field"><label class="label">Monto (COP, negativo = resta)</label><input id="e-amt" class="input" type="number" inputmode="numeric" value="${+m.amount || 0}"></div>
+    ${m.kind === "rendimiento" ? "" : `<div class="field"><label class="label">Descripción</label><input id="e-note" class="input" value="${escapeHtml(m.note || "")}"></div>`}
+    <div class="field"><label class="label">Fecha</label><input id="e-date" class="input" type="date" value="${escapeHtml(m.date || todayISO())}"></div>
+    <label class="row gap-2 small mb-3" style="align-items:flex-start"><input type="checkbox" id="e-bal" style="margin-top:3px">
+      <span>Ajustar también el saldo de la cuenta con la diferencia <span id="e-pv" class="muted"></span><br>
+      <span class="tiny muted">Déjalo sin marcar si el saldo actual (${fmt(bal)}) ya es el correcto.</span></span></label>
+    <button id="e-save" class="btn btn-primary btn-block">Guardar</button>`, {
+    onMount(b) {
+      const amtIn = b.querySelector("#e-amt"), chk = b.querySelector("#e-bal"), pv = b.querySelector("#e-pv");
+      moneyPreview(amtIn);
+      const upd = () => {
+        const delta = (+amtIn.value || 0) - (+m.amount || 0);
+        pv.textContent = delta ? `(${fmt(bal)} → ${fmt(bal + delta)})` : "";
+      };
+      amtIn.addEventListener("input", upd); upd();
+      submitOnce(b.querySelector("#e-save"), async () => {
+        const amount = +amtIn.value || 0;
+        const date = b.querySelector("#e-date").value || m.date;
+        const noteIn = b.querySelector("#e-note");
+        const delta = amount - (+m.amount || 0);
+        const st = getState();
+        setState({ accounts: st.accounts.map((a) => {
+          if (a.id !== acctId) return a;
+          let movs;
+          if (amount === 0) movs = (a.movs || []).filter((x) => x.id !== movId);
+          else movs = (a.movs || []).map((x) => {
+            if (x.id !== movId) return x;
+            const nx = { ...x, amount, date };
+            if (noteIn) nx.note = noteIn.value.trim();
+            if (x.kind === "suma" || x.kind === "resta") nx.kind = amount < 0 ? "resta" : "suma";
+            return nx;
+          });
+          return { ...a, movs, balance: chk.checked ? (+a.balance || 0) + delta : a.balance };
+        }) });
+        persist(); renderAccounts(root);
+        toast(amount === 0 ? "Movimiento eliminado" : "Movimiento actualizado");
+        openMovsModal(root, acctId);
       });
     },
   });
